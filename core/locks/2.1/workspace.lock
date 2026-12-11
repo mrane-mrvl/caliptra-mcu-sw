@@ -2298,6 +2298,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "caliptra-mcu-rom-patch"
+version = "0.1.0"
+dependencies = [
+ "caliptra-mcu-error",
+ "zerocopy",
+]
+
+[[package]]
 name = "caliptra-mcu-romtime"
 version = "0.1.0"
 dependencies = [
@@ -2742,6 +2750,7 @@ dependencies = [
  "caliptra-mcu-capsules-runtime",
  "caliptra-mcu-config",
  "caliptra-mcu-flash-driver",
+ "caliptra-mcu-hw-revision",
  "caliptra-mcu-i3c-driver",
  "caliptra-mcu-mbox-driver",
  "caliptra-mcu-registers-generated",
