@@ -16,8 +16,22 @@ Abstract:
 
 use crate::io::{EMULATOR_EXITER, EMULATOR_WRITER, FATAL_ERROR_HANDLER};
 
-#[cfg(target_arch = "riscv32")]
-core::arch::global_asm!(include_str!("start.s"));
+// `ROM_RESET_MTVEC` is the mtvec value at reset, used by start.s. It is defined
+// in the same `global_asm!` as start.s, so it does not depend on codegen unit
+// ordering. With ROM patching it is the non-patchable fault handler, so a fault
+// before `rom_patch.rs` sets mtvec must not run the patchable
+// `exception_handler`.
+#[cfg(all(target_arch = "riscv32", not(hw_capability = "rom-patching")))]
+core::arch::global_asm!(
+    include_str!("start.s"),
+    ".set ROM_RESET_MTVEC, _exception_handler"
+);
+
+#[cfg(all(target_arch = "riscv32", hw_capability = "rom-patching"))]
+core::arch::global_asm!(
+    include_str!("start.s"),
+    ".set ROM_RESET_MTVEC, _nonpatchable_fault_handler"
+);
 
 use crate::flash::flash_boot_cfg::FlashBootCfg;
 use crate::flash::flash_drv::{
@@ -869,11 +883,13 @@ pub extern "C" fn rom_entry() -> ! {
             } else {
                 None
             },
+            #[cfg(hw_capability = "rom-i3c-dot-recovery")]
             i3c_services: if cfg!(feature = "test-i3c-services") {
                 Some(caliptra_mcu_rom_common::I3cServicesModes::DOT_RECOVERY)
             } else {
                 None
             },
+            #[cfg(hw_capability = "rom-i3c-dot-recovery")]
             force_i3c_services: cfg!(feature = "test-i3c-services"),
             dot_recovery_reset_flow: cfg!(feature = "test-dot-recovery-reset-flow"),
             hooks: if cfg!(feature = "test-rom-hooks") {
@@ -926,41 +942,50 @@ pub extern "C" fn rom_entry() -> ! {
                     )
                     .as_slice()
                 }
-            } else if cfg!(feature = "test-i3c-services") {
-                let i3c_base = unsafe {
-                    caliptra_mcu_romtime::StaticRef::new(
-                        MCU_MEMORY_MAP.i3c_offset
-                            as *const caliptra_mcu_registers_generated::i3c::regs::I3c,
-                    )
-                };
-                static mut I3C_HANDLER: core::mem::MaybeUninit<
-                    caliptra_mcu_rom_common::I3cDotLockedRecoveryHandler,
-                > = core::mem::MaybeUninit::uninit();
-                let handler = unsafe {
-                    init_static(
-                        &raw mut I3C_HANDLER,
-                        caliptra_mcu_rom_common::I3cDotLockedRecoveryHandler {
-                            i3c_base,
-                            services: caliptra_mcu_rom_common::I3cServicesModes::DOT_RECOVERY,
-                            i3c_target_addr: 0x5a,
-                        },
-                    )
-                };
-                static mut HANDLER_ENTRIES: core::mem::MaybeUninit<
-                    [caliptra_mcu_rom_common::DotLockedRecoveryEntry<'static>; 1],
-                > = core::mem::MaybeUninit::uninit();
-                unsafe {
-                    init_static(
-                        &raw mut HANDLER_ENTRIES,
-                        [caliptra_mcu_rom_common::DotLockedRecoveryEntry {
-                            handler,
-                            policy: caliptra_mcu_rom_common::DotLockedRecoveryErrorPolicy::Continue,
-                        }],
-                    )
-                    .as_slice()
-                }
             } else {
-                &[]
+                #[cfg(all(hw_capability = "rom-i3c-dot-recovery", feature = "test-i3c-services"))]
+                {
+                    let i3c_base = unsafe {
+                        caliptra_mcu_romtime::StaticRef::new(
+                            MCU_MEMORY_MAP.i3c_offset
+                                as *const caliptra_mcu_registers_generated::i3c::regs::I3c,
+                        )
+                    };
+                    static mut I3C_HANDLER: core::mem::MaybeUninit<
+                        caliptra_mcu_rom_common::I3cDotLockedRecoveryHandler,
+                    > = core::mem::MaybeUninit::uninit();
+                    let handler = unsafe {
+                        init_static(
+                            &raw mut I3C_HANDLER,
+                            caliptra_mcu_rom_common::I3cDotLockedRecoveryHandler {
+                                i3c_base,
+                                services: caliptra_mcu_rom_common::I3cServicesModes::DOT_RECOVERY,
+                                i3c_target_addr: 0x5a,
+                            },
+                        )
+                    };
+                    static mut HANDLER_ENTRIES: core::mem::MaybeUninit<
+                        [caliptra_mcu_rom_common::DotLockedRecoveryEntry<'static>; 1],
+                    > = core::mem::MaybeUninit::uninit();
+                    unsafe {
+                        init_static(
+                            &raw mut HANDLER_ENTRIES,
+                            [caliptra_mcu_rom_common::DotLockedRecoveryEntry {
+                                handler,
+                                policy:
+                                    caliptra_mcu_rom_common::DotLockedRecoveryErrorPolicy::Continue,
+                            }],
+                        )
+                        .as_slice()
+                    }
+                }
+                #[cfg(not(all(
+                    hw_capability = "rom-i3c-dot-recovery",
+                    feature = "test-i3c-services"
+                )))]
+                {
+                    &[]
+                }
             },
             #[cfg(feature = "ocp-lock")]
             ocp_lock_config,
